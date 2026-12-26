@@ -1,0 +1,288 @@
+{
+  "schema_version": 1,
+  "id": "ttd-dian115",
+  "name": "癫影 DIAN115",
+  "version": "0.1.0",
+  "author": "yetier55",
+  "entry": "plugin.py",
+  "timeout": 120,
+  "description": "癫影（MADREEL / dian115）站点适配：在影视探索「资源发现」里与 RE0、观影并排出现，按 TMDB 只读查询可解锁的 115 分享并显示积分，用户点转存/复制并确认后才解锁扣分；支持机器人/频道转发癫影 /r/ 链接识别查价（默认关闭）；每日自动签到（普通/幸运可选、时间可设、机器人通知）。癫影 OpenAPI v2 只接受加密 envelope，必须使用已审批开发者应用的官方 SDK（dian115_openapi），SDK 不随本包分发。v0.1.0 为未实测版本，字段映射待用脱敏样例核对，见仓库 docs/字段待核对.md。",
+  "inputs": [
+    {
+      "name": "api_key",
+      "label": "癫影 OpenAPI Key",
+      "type": "password",
+      "required": true,
+      "help": "在癫影门户生成自己的 OpenAPI Key（明文只显示一次）。只保存在本机插件设置里，不上传第三方。检索、解锁、签到都用它。"
+    },
+    {
+      "name": "base_url",
+      "label": "癫影门户地址",
+      "type": "url",
+      "default": "https://m.dian115.com",
+      "help": "癫影门户根地址，必须 https:// 开头。SDK 用它拼接口地址，也用于生成站内详情页链接。"
+    },
+    {
+      "name": "action",
+      "label": "运行动作",
+      "type": "select",
+      "default": "scheduled",
+      "options": [
+        {
+          "label": "测试连接",
+          "value": "test"
+        },
+        {
+          "label": "立即签到",
+          "value": "checkin"
+        },
+        {
+          "label": "定时签到（给定时执行用）",
+          "value": "scheduled"
+        },
+        {
+          "label": "发送签到通知测试",
+          "value": "notify_test"
+        }
+      ],
+      "help": "日常不用改：定时计划复用已保存设置，这里保持「定时签到」。想看账号信息就选「测试连接」。"
+    },
+    {
+      "name": "enable_115",
+      "label": "启用 115 分享",
+      "type": "boolean",
+      "default": true,
+      "help": "关掉后检索结果里不出现 115 分享，频道转发也不会认领。"
+    },
+    {
+      "name": "enable_offline",
+      "label": "启用离线分享（磁力 / ED2K）",
+      "type": "boolean",
+      "default": false,
+      "help": "默认关闭。癫影的离线分享解锁后拿到的是磁力/ED2K 链接，本体对「按需解锁返回磁力」的处理尚未实测，确认可用前不要打开。"
+    },
+    {
+      "name": "page_size",
+      "label": "每次检索条数",
+      "type": "number",
+      "default": 30,
+      "min": 1,
+      "max": 100,
+      "help": "单次 list-shares 请求的 size。数值越大越费每日 API 额度。"
+    },
+    {
+      "name": "search_cache_ttl",
+      "label": "检索缓存秒数",
+      "type": "number",
+      "default": 300,
+      "min": 0,
+      "max": 3600,
+      "help": "同一查询在缓存期内直接返回本地结果，不再调用癫影接口；填 0 关闭缓存。癫影按账号等级限制每日调用额度，建议保留缓存。"
+    },
+    {
+      "name": "build_detail_url",
+      "label": "生成站内详情页链接",
+      "type": "boolean",
+      "default": true,
+      "help": "按癫影文档公开的 /r/{key} 算法反推站内详情页地址，该算法尚未用真实链接验证；发现链接打不开就关掉这一项。"
+    },
+    {
+      "name": "tmdb_fallback",
+      "label": "无 TMDB ID 时用本体搜索兜底",
+      "type": "boolean",
+      "default": false,
+      "help": "实验性。癫影只支持按 TMDB ID 查询，没有关键词搜索；打开后插件会调用本体 /api/media/search 把片名换成 TMDB ID（需填 TTD OpenAPI 令牌，接口返回结构未核实）。"
+    },
+    {
+      "name": "auto_checkin",
+      "label": "每日自动签到",
+      "type": "boolean",
+      "default": true,
+      "help": "开：定时心跳到「签到时间」后当天第一次心跳自动签到。"
+    },
+    {
+      "name": "checkin_mode",
+      "label": "签到方式",
+      "type": "select",
+      "default": "normal",
+      "options": [
+        {
+          "label": "普通签到",
+          "value": "normal"
+        },
+        {
+          "label": "幸运签到（按门户原概率）",
+          "value": "lucky"
+        }
+      ],
+      "help": "两者每天二选一。幸运签到复用门户原有概率，插件不改动概率。"
+    },
+    {
+      "name": "checkin_time",
+      "label": "签到时间（北京时间）",
+      "type": "text",
+      "default": "00:05",
+      "help": "格式 HH:MM。定时计划用每 5 分钟心跳（*/5 * * * *）复用已保存设置，到这个时间后当天第一次心跳自动签到。"
+    },
+    {
+      "name": "notify_checkin",
+      "label": "签到机器人通知",
+      "type": "boolean",
+      "default": true,
+      "help": "开：签到后用本体已配置的 Telegram 通知机器人推送。需填 TTD OpenAPI 令牌；没填则只记运行记录。"
+    },
+    {
+      "name": "ttd_token",
+      "label": "TTD OpenAPI 令牌",
+      "type": "password",
+      "help": "在本体「实用工具 → OpenAPI」创建。用于读取本体通知机器人配置发签到通知，以及「无 TMDB ID 兜底」开关。保存在本机，不要分享。"
+    },
+    {
+      "name": "ttd_base",
+      "label": "本体地址",
+      "type": "text",
+      "default": "http://127.0.0.1:12366",
+      "help": "插件在容器内访问本体接口用的地址，一般不用改。"
+    }
+  ],
+  "media_sources": [
+    {
+      "id": "dian115",
+      "label": "癫影",
+      "resolve": true,
+      "message_patterns": [
+        "m.dian115.com/r/*",
+        "m.dian115.com/s/*",
+        "dian115.com/r/*",
+        "dian115.com/s/*",
+        "www.dian115.com/r/*",
+        "www.dian115.com/s/*"
+      ]
+    }
+  ],
+  "ui": {
+    "layout": "stack",
+    "components": [
+      {
+        "type": "alert",
+        "style": {
+          "tone": "warning"
+        },
+        "text": "v0.1.0 未实测：字段映射来自癫影公开文档与文档示例，真实响应字段还没用脱敏样例核对（见仓库 docs/字段待核对.md）。癫影 OpenAPI v2 只接受加密 envelope，必须使用已审批开发者应用的官方 SDK（dian115_openapi），本包不含 SDK，缺 SDK 时所有动作都会直接报错。"
+      },
+      {
+        "type": "alert",
+        "style": {
+          "tone": "warning"
+        },
+        "text": "扣分规则：检索只读查价、绝不扣分；付费分享显示积分，点转存/复制并确认后才解锁。注意癫影的解锁接口没有「扣分上限」参数，插件只能在解锁前查最新价、超限就拒绝，解锁后按积分差核对实际扣分——查价与扣分之间存在时间窗口，无法像栖影那样由站点强制封顶。"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "grid",
+        "columns": 2,
+        "children": [
+          {
+            "type": "button",
+            "label": "测试连接",
+            "action": "run",
+            "params": {
+              "action": "test"
+            },
+            "style": {
+              "tone": "primary"
+            }
+          },
+          {
+            "type": "button",
+            "label": "立即签到",
+            "action": "run",
+            "params": {
+              "action": "checkin"
+            }
+          }
+        ]
+      },
+      {
+        "type": "field",
+        "name": "api_key"
+      },
+      {
+        "type": "field",
+        "name": "base_url"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "field",
+        "name": "enable_115"
+      },
+      {
+        "type": "field",
+        "name": "enable_offline"
+      },
+      {
+        "type": "field",
+        "name": "page_size"
+      },
+      {
+        "type": "field",
+        "name": "search_cache_ttl"
+      },
+      {
+        "type": "field",
+        "name": "build_detail_url"
+      },
+      {
+        "type": "field",
+        "name": "tmdb_fallback"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "field",
+        "name": "auto_checkin"
+      },
+      {
+        "type": "field",
+        "name": "checkin_mode"
+      },
+      {
+        "type": "field",
+        "name": "checkin_time"
+      },
+      {
+        "type": "field",
+        "name": "notify_checkin"
+      },
+      {
+        "type": "field",
+        "name": "ttd_token"
+      },
+      {
+        "type": "field",
+        "name": "ttd_base"
+      },
+      {
+        "type": "button",
+        "label": "发送签到通知测试",
+        "action": "run",
+        "params": {
+          "action": "notify_test"
+        }
+      },
+      {
+        "type": "field",
+        "name": "action"
+      },
+      {
+        "type": "text",
+        "text": "定时签到：在本体「定时执行」建计划，cron 每 5 分钟心跳（*/5 * * * *）、勾选复用已保存设置，运行动作保持「定时签到」；实际签到时刻由「签到时间」决定。转发识别：先在「我的插件」癫影站点开关处填好单次/每日积分上限，再勾选机器人/频道监控并保存（任一上限为 0 时本体只允许免费资源）。频道消息里需要带门户 /r/{key} 链接才能核对价格，只有分享 ID 时插件只回执不解锁。"
+      }
+    ]
+  }
+}

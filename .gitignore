@@ -1,0 +1,16 @@
+# 癫影官方 SDK 不入库（是否可再分发由开发者自行判断）
+vendor/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# 编辑器与系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 临时文件
+*.tmp.*
